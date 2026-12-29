@@ -464,6 +464,9 @@ themselves, such as `node_modules`, are left out.
 - The pins of its Start menu come from `Export-StartLayout`, once, when the user asks for them. Folders are not in there, only the apps in them. Windows
   keeps its own file encrypted, and we leave it alone.
 - The folders of its menu are the folders the shortcuts are in (`apps::sort_into_folders`).
+- Its own apps are shown in the language of Windows, and many know only their English names (`App::english`). Shortcuts have that name on the disk, and the
+  `desktop.ini` beside them says what to show instead. Packages do not tell it. Asking the 52 on one computer took over four seconds, and some of them only
+  knew the name in the language of Windows. So `search::english` is a short list of those that come with Windows.
 - What an app offers in its menu is in a file named after its id (`platform/jumps.rs`). Microsoft does not document what it looks like. So it is read only when
   that menu opens, and the first thing in it that is not a shortcut ends the reading. Many apps list no files there and leave them to Windows; those come from
   `IApplicationDocumentLists`, which is documented, and only the ones on a disk of this computer that are still there.

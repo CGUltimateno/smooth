@@ -167,11 +167,20 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let score = |name: &str| search::score(q, name).max(mistaken(name));
     let habits = st.habits.lifts(q);
     let habit = |what: &str| habits.get(what).copied().unwrap_or(0);
+    let mut matched = vec![];
     for a in &st.apps {
-        if let Some(s) = score(&a.name).max(search::program_score(q, &a.target)) {
+        let own = score(&a.name).max(search::program_score(q, &a.target));
+        // Among equals, what is shown by this name comes first.
+        let english = score(&a.english).map(|s| s - 1).filter(|s| own.is_none_or(|o| o < *s));
+        if let Some(s) = english.or(own) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
-            v.push(app_hit(st, a, s + known + habit(&a.id)));
+            let mut h = app_hit(st, a, s + known + habit(&a.id));
+            if english.is_some() {
+                h.sub = a.english.clone();
+            }
+            v.push(h);
+            matched.push(a);
         }
     }
     let commands: [(&'static str, char, Act); 18] = [
@@ -216,8 +225,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             search::score(q, tr(name)).max(search::score(q, name)).max(called.map(|s| s - 25)).max(file)
         };
         let Some(s) = found(q).max(bare.and_then(found)).max(mistaken(tr(name))).max(mistaken(name)) else { continue };
-        // Windows has some of its tools among its apps.
-        if tool && st.apps.iter().any(|a| a.target.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(url))) {
+        // Windows has some of its tools among its apps, and does not always say which program is behind one.
+        let same =
+            |a: &&App| a.target.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(url)) || [&a.name, &a.english].iter().any(|n| [*name, tr(name)].iter().any(|t| n.eq_ignore_ascii_case(t)));
+        if tool && matched.iter().any(same) {
             continue;
         }
         let (sub, kind, to) = if tool { (*url, tr("App"), smooth_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), url.to_string()) };
@@ -387,6 +398,29 @@ mod tests {
         // Some have it in their Start menu.
         (st.apps[0].name, st.apps[0].target) = ("Device Manager".into(), r"C:\Windows\system32\devmgmt.msc".into());
         assert!(matches!(&hits(&st)[..], [Hit { act: Act::Launch(_), .. }]));
+    }
+    #[test]
+    fn apps_of_windows_are_found_by_their_english_name() {
+        let mut st = state();
+        let app = |id: &str, name: &str, english: &str| App { id: id.into(), name: name.into(), english: english.into(), ..Default::default() };
+        st.apps = vec![
+            app("calc", "Rechner", "Calculator"),
+            app("control", "Systemsteuerung", "Control Panel"),
+            app("cmd", "Eingabeaufforderung", "Command Prompt"),
+            app("vs", "Command Prompt for VS", ""),
+            app("pictures", "Fotos", "Photos"),
+            app("other", "Photos", ""),
+        ];
+        let first = |q: &str| results(&st, q).into_iter().next().map(|h| (h.title, h.sub)).unwrap();
+        let hit = |title: &str, sub: &str| (title.to_string(), sub.to_string());
+        // The other name says why it was found.
+        assert_eq!((first("calc"), first("claculator"), first("rech")), (hit("Rechner", "Calculator"), hit("Rechner", "Calculator"), hit("Rechner", "")));
+        assert_eq!((first("command prompt"), first("photos")), (hit("Eingabeaufforderung", "Command Prompt"), hit("Photos", "")));
+        assert_eq!(first("control panel"), hit("Systemsteuerung", "Control Panel"));
+        for q in ["control panel", "contr"] {
+            assert_eq!(results(&st, q).iter().filter(|h| h.kind == "App").count(), 1, "{q}: the tool and the app are the same");
+        }
+        assert!(results(&st, "control.exe").iter().any(|h| h.title == "Control Panel"), "the app does not know its program");
     }
     #[test]
     fn what_win_x_offers_is_found_by_its_name() {

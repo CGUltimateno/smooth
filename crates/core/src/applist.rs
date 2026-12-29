@@ -82,6 +82,13 @@ pub fn homes(shortcuts: Vec<(String, Option<String>)>) -> HashMap<String, String
     out.into_iter().filter_map(|(name, folder)| Some((name, folder?))).collect()
 }
 
+/// From the `desktop.ini` of a folder: its files that are shown by another name than they have on the disk, and where that name
+/// is, such as `@%SystemRoot%\system32\shell32.dll,-22022`.
+pub fn renamed(ini: &str) -> impl Iterator<Item = (&str, &str)> {
+    let lines = ini.lines().map(str::trim).skip_while(|l| !l.eq_ignore_ascii_case("[LocalizedFileNames]")).skip(1).take_while(|l| !l.starts_with('['));
+    lines.filter_map(|l| l.split_once('=')).map(|(file, shown)| (file.trim(), shown.trim()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,5 +132,11 @@ mod tests {
         let s = |n: &str, f: Option<&str>| (n.to_string(), f.map(str::to_string));
         let h = homes(vec![s("Excel", None), s("Blend", Some("VS")), s("blend", Some("VS")), s("Help", Some("VS")), s("Help", Some("Git")), s("Help", Some("Git")), s("Excel", Some("Office"))]);
         assert_eq!(h, [("blend".to_string(), "VS".to_string())].into());
+    }
+    #[test]
+    fn files_that_are_shown_by_another_name() {
+        let ini = "\r\n[.ShellClassInfo]\r\nLocalizedResourceName=@shell32.dll,-21782\r\n[localizedfilenames]\r\nCommand Prompt.lnk=@%SystemRoot%\\system32\\shell32.dll,-22022\r\n\r\nnothing\r\n Run.lnk = @shell32.dll,-12710 \r\n[ViewState]\r\nMode=1\r\n";
+        assert_eq!(renamed(ini).collect::<Vec<_>>(), [("Command Prompt.lnk", r"@%SystemRoot%\system32\shell32.dll,-22022"), ("Run.lnk", "@shell32.dll,-12710")]);
+        assert_eq!(renamed("").count() + renamed("[.ShellClassInfo]\r\nIconFile=x.dll\r\n").count(), 0);
     }
 }
